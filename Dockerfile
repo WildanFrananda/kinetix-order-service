@@ -23,8 +23,14 @@ RUN apt-get update \
     && sh bin/sync-contracts \
     && test -d .contracts/proto
 
-RUN PLUGIN="$(find /root/.nuget/packages/grpc.tools -name grpc_csharp_plugin -path '*linux_arm64*' -o -name grpc_csharp_plugin -path '*linux_x64*' | head -1)" \
+RUN case "$(uname -m)" in \
+      x86_64) ARCH="linux_x64" ;; \
+      aarch64|arm64) ARCH="linux_arm64" ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && PLUGIN="$(find /root/.nuget/packages/grpc.tools -name grpc_csharp_plugin -path "*${ARCH}*" | head -1)" \
     && test -n "$PLUGIN" \
+    && chmod +x "$PLUGIN" \
     && dotnet publish "Kinetix.OrderService.csproj" -c Release -o /app/publish \
          -p:Protobuf_ProtocFullPath=/usr/bin/protoc \
          -p:gRPC_PluginFullPath="$PLUGIN"
