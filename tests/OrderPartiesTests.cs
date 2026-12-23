@@ -97,6 +97,55 @@ public class OrderPartiesTests {
     }
 
     [Fact]
+    public async Task GetOrderCallContextResolvesActiveOrderByOrderNumber() {
+        using var db = InMemoryDb();
+        var order = await PlaceAsync(db, "ORD-20261223-0010", OrderStatus.PAID);
+
+        var server = new OrderGrpcServerService(
+            ServiceOver(db),
+            new Mock<IFulfillmentPackedHandler>().Object,
+            new Mock<IOrderDeliveredHandler>().Object,
+            new Mock<IReturnsHandler>().Object
+        );
+
+        var response = await server.GetOrderCallContext(
+            new OrderProto.GetOrderCallContextRequest { OrderNumber = "  ORD-20261223-0010  " },
+            null!
+        );
+
+        Assert.True(response.Found);
+        Assert.Equal(order.Id.ToString(), response.OrderId);
+        Assert.Equal("ORD-20261223-0010", response.OrderNumber);
+        Assert.Equal(global::Common.V1.OrderStatus.Paid, response.Status);
+        Assert.Equal(Customer, response.CustomerPrincipalId);
+        Assert.Equal(Merchant, response.MerchantPrincipalId);
+        Assert.Equal(string.Empty, response.DriverPrincipalId);
+    }
+
+    [Fact]
+    public async Task GetOrderCallContextReturnsNotFoundForBlankOrUnknownOrderNumber() {
+        using var db = InMemoryDb();
+        var server = new OrderGrpcServerService(
+            ServiceOver(db),
+            new Mock<IFulfillmentPackedHandler>().Object,
+            new Mock<IOrderDeliveredHandler>().Object,
+            new Mock<IReturnsHandler>().Object
+        );
+
+        var blank = await server.GetOrderCallContext(
+            new OrderProto.GetOrderCallContextRequest { OrderNumber = "   " },
+            null!
+        );
+        var unknown = await server.GetOrderCallContext(
+            new OrderProto.GetOrderCallContextRequest { OrderNumber = "ORD-MISSING-0001" },
+            null!
+        );
+
+        Assert.False(blank.Found);
+        Assert.False(unknown.Found);
+    }
+
+    [Fact]
     public async Task AListPageBeyondTheBoundIsRefusedBeforeTheDatabaseIsAsked() {
         var orders = new Mock<IOrderService>(MockBehavior.Strict);
         var server = new OrderGrpcServerService(
