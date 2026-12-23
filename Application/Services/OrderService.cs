@@ -618,6 +618,23 @@ public class OrderService(
         return MapToOrderResponse(order, await DriverOfAsync(order.OrderNumber));
     }
 
+    public async Task<OrderResponse?> GetOrderByNumberAsync(string orderNumber) {
+        var trimmed = orderNumber.Trim();
+        if (string.IsNullOrEmpty(trimmed)) {
+            return null;
+        }
+
+        var order = await _dbContext.Orders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(o => o.OrderNumber == trimmed);
+
+        if (order == null) {
+            return null;
+        }
+
+        return MapToOrderResponse(order, await DriverOfAsync(order.OrderNumber));
+    }
+
     public async Task<CustomerOrderPage> GetCustomerOrdersAsync(
         string customerPrincipalId,
         OrderStatus? status,

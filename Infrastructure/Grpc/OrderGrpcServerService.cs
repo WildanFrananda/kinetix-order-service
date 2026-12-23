@@ -39,6 +39,31 @@ public class OrderGrpcServerService(
         return ToDetails(order);
     }
 
+    public override async Task<OrderProto.GetOrderCallContextResponse> GetOrderCallContext(
+        OrderProto.GetOrderCallContextRequest request,
+        ServerCallContext context
+    ) {
+        var trimmed = request.OrderNumber?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed)) {
+            return new OrderProto.GetOrderCallContextResponse { Found = false };
+        }
+
+        var order = await _orderService.GetOrderByNumberAsync(trimmed);
+        if (order == null) {
+            return new OrderProto.GetOrderCallContextResponse { Found = false };
+        }
+
+        return new OrderProto.GetOrderCallContextResponse {
+            Found = true,
+            OrderId = order.Id.ToString(),
+            OrderNumber = order.OrderNumber,
+            Status = OrderWireStatus.Of(order.Status),
+            CustomerPrincipalId = order.CustomerPrincipalId ?? string.Empty,
+            MerchantPrincipalId = order.MerchantPrincipalId ?? string.Empty,
+            DriverPrincipalId = order.DriverPrincipalId ?? string.Empty
+        };
+    }
+
     public override async Task<OrderProto.ListOrdersForPrincipalResponse> ListOrdersForPrincipal(
         OrderProto.ListOrdersForPrincipalRequest request,
         ServerCallContext context
