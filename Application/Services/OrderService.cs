@@ -120,7 +120,8 @@ public class OrderService(
 
         decimal merchantAmount = priceResult.Subtotal - priceResult.VoucherDiscount;
         var unchargeable = UnchargeableAmounts(priceResult, merchantAmount);
-        var pricedItems = PricedItems(cart.Items, products, priceResult, unchargeable);
+        string? merchantStoreName = await ResolveStoreNameAsync(merchantPrincipalId, cart.Items);
+        var pricedItems = PricedItems(cart.Items, products, priceResult, unchargeable, merchantStoreName);
 
         if (unchargeable.Count > 0) {
             _logger.LogError(
@@ -229,6 +230,154 @@ public class OrderService(
         await ClearPaidCartAsync(customerPrincipalId, cart, orderNumber);
 
         return MapToOrderResponse(order, null);
+    }
+
+    public async Task<CheckoutQuoteResponse> QuoteCheckoutAsync(
+        string customerPrincipalId,
+        CheckoutQuoteRequest request
+    ) {
+        if (string.IsNullOrWhiteSpace(request.ShippingAddress)) {
+            throw new RecipientMissingException("shippingAddress");
+        }
+
+        if (request.ShippingAddress.Length > OrderEntity.ShippingAddressMaxLength) {
+            throw new FieldTooLongException("shippingAddress", OrderEntity.ShippingAddressMaxLength);
+        }
+
+        if (request.VoucherCode is not null && request.VoucherCode.Length > OrderEntity.AppliedVoucherMaxLength) {
+            throw new FieldTooLongException("voucherCode", OrderEntity.AppliedVoucherMaxLength);
+        }
+
+        var cart = await _cartService.GetCartAsync(customerPrincipalId);
+        if (cart.Items.Count == 0) {
+            throw new EmptyCartException();
+        }
+
+        RequireLineQuantities(cart.Items);
+
+        string? requestedVoucher = request.VoucherCode ?? cart.AppliedVoucherCode;
+
+        var products = new List<CatalogProduct>(cart.Items.Count);
+        foreach (var item in cart.Items) {
+            products.Add(await _products.GetProductAsync(item.ProductId));
+        }
+
+        RefuseOwnProducts(customerPrincipalId, products);
+        string merchantPrincipalId = ResolveMerchantPrincipal(products);
+
+        if (!await _merchants.MaySellAsync(merchantPrincipalId)) {
+            throw new MerchantMayNotSellException(merchantPrincipalId);
+        }
+
+        long parcelWeightGrams = ParcelWeight(cart.Items, products);
+        var route = await RouteAsync(merchantPrincipalId, request.ShippingAddress);
+
+        var evaluated = await EvaluateShippingOptionsAsync(
+            request.ShippingServiceTier,
+            merchantPrincipalId,
+            route,
+            parcelWeightGrams
+        );
+        var shippingQuote = evaluated.Selected;
+        decimal baseShippingFee = shippingQuote.BaseShippingFee;
+
+        var priceLines = cart.Items
+            .Zip(
+                products,
+                (item, product) =>
+                    new PriceLine(product.ProductId, product.CategoryId, product.UnitPrice, item.Quantity)
+            )
+            .ToList();
+
+        var priceResult = await _pricingClient.CalculatePriceAsync(
+            requestedVoucher,
+            priceLines,
+            shippingQuote.Journey,
+            merchantPrincipalId
+        );
+
+        if (
+            priceResult.FinalShippingFee < 0m || priceResult.FinalShippingFee > priceResult.BaseShippingFee
+        ) {
+            _logger.LogError(
+                "pricing returned a final shipping fee of {PricingFinal} against a base of "
+              + "{PricingBase}, which is not a discount of its own quote. Refusing quote.",
+                priceResult.FinalShippingFee,
+                priceResult.BaseShippingFee
+            );
+
+            throw new ShippingFeeContradictedException(
+                baseShippingFee,
+                priceResult.BaseShippingFee,
+                priceResult.FinalShippingFee
+            );
+        }
+
+        decimal merchantAmount = priceResult.Subtotal - priceResult.VoucherDiscount;
+        var unchargeable = UnchargeableAmounts(priceResult, merchantAmount);
+        string? merchantStoreName = await ResolveStoreNameAsync(merchantPrincipalId, cart.Items);
+        _ = PricedItems(cart.Items, products, priceResult, unchargeable, merchantStoreName);
+
+        if (unchargeable.Count > 0) {
+            _logger.LogError(
+                "pricing's amounts for this quote cannot be escrowed as they stand: {Faults}",
+                string.Join("; ", unchargeable)
+            );
+
+            throw new OrderAmountsUnchargeableException(string.Join("; ", unchargeable));
+        }
+
+        var tiers = new List<ShippingTierQuoteResponse>(evaluated.Options.Count);
+        foreach (var option in evaluated.Options) {
+            if (option.IsAvailable && evaluated.Priced.TryGetValue(option.ServiceTier, out var quotedTier)) {
+                bool isSelected = string.Equals(
+                    option.ServiceTier,
+                    shippingQuote.ServiceTier,
+                    StringComparison.Ordinal
+                );
+                decimal estimatedFinal = isSelected
+                    ? priceResult.FinalTotal
+                    : merchantAmount + quotedTier.BaseShippingFee;
+
+                tiers.Add(new ShippingTierQuoteResponse(
+                    option.ServiceTier,
+                    option.ServiceName,
+                    option.EstimatedDeliveryTime,
+                    option.DistanceKm,
+                    true,
+                    null,
+                    quotedTier.BaseShippingFee,
+                    estimatedFinal
+                ));
+            } else {
+                tiers.Add(new ShippingTierQuoteResponse(
+                    option.ServiceTier,
+                    option.ServiceName,
+                    option.EstimatedDeliveryTime,
+                    option.DistanceKm,
+                    false,
+                    option.UnavailableReason ?? "pricing holds no rate for it",
+                    null,
+                    null
+                ));
+            }
+        }
+
+        return new CheckoutQuoteResponse(
+            merchantPrincipalId,
+            merchantStoreName,
+            priceResult.Subtotal,
+            priceResult.VoucherDiscount,
+            priceResult.AppliedVoucher,
+            shippingQuote.ServiceTier,
+            priceResult.BaseShippingFee,
+            priceResult.ShippingDiscount,
+            priceResult.FinalShippingFee,
+            priceResult.FinalTotal,
+            shippingQuote.DistanceKm,
+            parcelWeightGrams,
+            tiers
+        );
     }
 
     private static string? KeyOf(string? idempotencyKey) {
@@ -366,11 +515,30 @@ public class OrderService(
 
     private static string Amount(decimal value) => value.ToString(CultureInfo.InvariantCulture);
 
+    private async Task<string?> ResolveStoreNameAsync(
+        string merchantPrincipalId,
+        IReadOnlyList<CartItem> cartItems
+    ) {
+        try {
+            var resolved = await _merchants.GetStoreNameAsync(merchantPrincipalId);
+            if (!string.IsNullOrWhiteSpace(resolved)) {
+                return resolved.Trim();
+            }
+        } catch (Exception) {
+            // Best-effort metadata enrichment; standing was already verified via MaySellAsync.
+        }
+
+        return cartItems
+            .Select(i => i.MerchantStoreName)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+    }
+
     private static List<OrderItem> PricedItems(
         IReadOnlyList<CartItem> cartItems,
         IReadOnlyList<CatalogProduct> products,
         PriceCalculationResult price,
-        List<string> faults
+        List<string> faults,
+        string? merchantStoreName
     ) {
         var items = new List<OrderItem>(cartItems.Count);
 
@@ -392,6 +560,8 @@ public class OrderService(
                 UnitPrice = priced.FinalUnitPrice,
                 Quantity = quantity,
                 LineSubtotal = priced.LineTotal,
+                ImageUrl = product.ImageUrl ?? cartItems[index].ImageUrl,
+                MerchantStoreName = merchantStoreName ?? cartItems[index].MerchantStoreName,
             });
         }
 
@@ -496,7 +666,20 @@ public class OrderService(
     private static ShippingJourney Journey(ShippingOptionResult option, long parcelWeightGrams) =>
         new(option.ServiceTier, option.DistanceKm, parcelWeightGrams);
 
+    private sealed record EvaluatedShippingOptions(
+        SelectedShippingQuote Selected,
+        IReadOnlyList<ShippingOptionResult> Options,
+        IReadOnlyDictionary<string, QuotedShippingResult> Priced
+    );
+
     private async Task<SelectedShippingQuote> QuoteShippingAsync(
+        string? requestedTier,
+        string merchantPrincipalId,
+        ShippingRoute route,
+        long parcelWeightGrams
+    ) => (await EvaluateShippingOptionsAsync(requestedTier, merchantPrincipalId, route, parcelWeightGrams)).Selected;
+
+    private async Task<EvaluatedShippingOptions> EvaluateShippingOptionsAsync(
         string? requestedTier,
         string merchantPrincipalId,
         ShippingRoute route,
@@ -574,7 +757,11 @@ public class OrderService(
                 );
             }
 
-            return Establish(cheapest, priced[cheapest.ServiceTier], parcelWeightGrams);
+            return new EvaluatedShippingOptions(
+                Establish(cheapest, priced[cheapest.ServiceTier], parcelWeightGrams),
+                quote.Options,
+                priced
+            );
         }
 
         var matches = quote.Options
@@ -603,7 +790,11 @@ public class OrderService(
             );
         }
 
-        return Establish(match, quotedTier, parcelWeightGrams);
+        return new EvaluatedShippingOptions(
+            Establish(match, quotedTier, parcelWeightGrams),
+            quote.Options,
+            priced
+        );
     }
 
     public async Task<OrderResponse?> GetOrderByIdAsync(Guid orderId) {
@@ -795,7 +986,9 @@ public class OrderService(
                 i.ProductTitle,
                 i.UnitPrice,
                 i.Quantity,
-                i.LineSubtotal
+                i.LineSubtotal,
+                i.ImageUrl,
+                i.MerchantStoreName
             )
         )]
     );

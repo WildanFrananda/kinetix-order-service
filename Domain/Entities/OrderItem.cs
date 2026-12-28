@@ -35,6 +35,14 @@ public class OrderItem {
     [Column("line_subtotal", TypeName = "decimal(18,2)")]
     public decimal LineSubtotal { get; set; }
 
+    [MaxLength(1000)]
+    [Column("image_url")]
+    public string? ImageUrl { get; set; }
+
+    [MaxLength(255)]
+    [Column("merchant_store_name")]
+    public string? MerchantStoreName { get; set; }
+
     [ForeignKey("OrderId")]
     public Order? Order { get; set; }
 }

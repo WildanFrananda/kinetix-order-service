@@ -7,6 +7,7 @@ namespace Kinetix.OrderService.Application.Ports;
 
 public interface IOrderService {
     Task<OrderResponse> CheckoutAsync(string customerPrincipalId, CheckoutRequest request, string? idempotencyKey);
+    Task<CheckoutQuoteResponse> QuoteCheckoutAsync(string customerPrincipalId, CheckoutQuoteRequest request);
     Task<OrderResponse?> GetOrderByIdAsync(Guid orderId);
     Task<OrderResponse?> GetOrderByNumberAsync(string orderNumber);
     Task<CustomerOrderPage> GetCustomerOrdersAsync(string customerPrincipalId, OrderStatus? status, int page, int pageSize);

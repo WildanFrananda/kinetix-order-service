@@ -6,5 +6,7 @@ public record OrderItemResponse(
     string ProductTitle,
     decimal UnitPrice,
     int Quantity,
-    decimal LineSubtotal
+    decimal LineSubtotal,
+    string? ImageUrl = null,
+    string? MerchantStoreName = null
 );

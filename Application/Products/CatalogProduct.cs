@@ -6,5 +6,6 @@ public record CatalogProduct(
     string Title,
     decimal UnitPrice,
     string? CategoryId,
-    long? WeightGrams
+    long? WeightGrams,
+    string? ImageUrl = null
 );

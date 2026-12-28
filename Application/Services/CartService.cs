@@ -6,13 +6,18 @@ using OrderEntity = Kinetix.OrderService.Domain.Entities.Order;
 
 namespace Kinetix.OrderService.Application.Services;
 
-public class CartService(ICartStore store, IProductDirectory products) : ICartService {
+public class CartService(
+    ICartStore store,
+    IProductDirectory products,
+    IMerchantStanding? merchants = null
+) : ICartService {
     public const int MaxEditAttempts = 10;
 
     private static readonly TimeSpan CartTtl = TimeSpan.FromDays(14);
 
     private readonly ICartStore _store = store;
     private readonly IProductDirectory _products = products;
+    private readonly IMerchantStanding? _merchants = merchants;
 
     public async Task<CustomerCart> GetCartAsync(string customerPrincipalId) {
         var stored = await _store.ReadAsync(customerPrincipalId);
@@ -26,6 +31,8 @@ public class CartService(ICartStore store, IProductDirectory products) : ICartSe
         if (string.Equals(product.MerchantPrincipalId, customerPrincipalId, StringComparison.Ordinal)) {
             throw new OwnProductNotPurchasableException(product.ProductId);
         }
+
+        var merchantStoreName = await ResolveStoreNameAsync(product.MerchantPrincipalId);
 
         return await EditAsync(customerPrincipalId, cart => {
             var existingItem = cart.Items.FirstOrDefault(i => i.ProductId == product.ProductId);
@@ -46,6 +53,8 @@ public class CartService(ICartStore store, IProductDirectory products) : ICartSe
                 existingItem.UnitPrice = product.UnitPrice;
                 existingItem.CategoryId = product.CategoryId;
                 existingItem.MerchantPrincipalId = product.MerchantPrincipalId;
+                existingItem.ImageUrl = product.ImageUrl;
+                existingItem.MerchantStoreName = merchantStoreName ?? existingItem.MerchantStoreName;
             } else {
                 cart.Items.Add(new CartItem {
                     ProductId = product.ProductId,
@@ -53,12 +62,26 @@ public class CartService(ICartStore store, IProductDirectory products) : ICartSe
                     UnitPrice = product.UnitPrice,
                     Quantity = request.Quantity,
                     CategoryId = product.CategoryId,
-                    MerchantPrincipalId = product.MerchantPrincipalId
+                    MerchantPrincipalId = product.MerchantPrincipalId,
+                    ImageUrl = product.ImageUrl,
+                    MerchantStoreName = merchantStoreName
                 });
             }
 
             return true;
         });
+    }
+
+    private async Task<string?> ResolveStoreNameAsync(string? merchantPrincipalId) {
+        if (_merchants is null || string.IsNullOrWhiteSpace(merchantPrincipalId)) {
+            return null;
+        }
+
+        try {
+            return await _merchants.GetStoreNameAsync(merchantPrincipalId);
+        } catch (Exception) {
+            return null;
+        }
     }
 
     public async Task<CustomerCart> UpdateItemQuantityAsync(
