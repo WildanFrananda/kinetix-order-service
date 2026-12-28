@@ -263,4 +263,42 @@ public class CartServiceTests {
 
         Assert.Equal(2, Assert.Single((await _cartService.GetCartAsync(Customer)).Items).Quantity);
     }
+
+    [Fact]
+    public async Task AddItemAsync_SnapshotsImageUrlAndMerchantStoreName() {
+        var shirtWithImage = Shirt with { ImageUrl = "https://cdn.kinetix.test/shirt.webp" };
+        var catalog = new Mock<IProductDirectory>();
+        catalog.Setup(c => c.GetProductAsync(shirtWithImage.ProductId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(shirtWithImage);
+        var merchants = new Mock<IMerchantStanding>();
+        merchants.Setup(m => m.GetStoreNameAsync(shirtWithImage.MerchantPrincipalId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("Kinetix Apparel");
+        var store = new InMemoryCartStore();
+        var service = new CartService(store, catalog.Object, merchants.Object);
+
+        var cart = await service.AddItemAsync(Customer, new AddCartItemRequest(shirtWithImage.ProductId, 1));
+
+        var item = Assert.Single(cart.Items);
+        Assert.Equal("https://cdn.kinetix.test/shirt.webp", item.ImageUrl);
+        Assert.Equal("Kinetix Apparel", item.MerchantStoreName);
+    }
+
+    [Fact]
+    public async Task AddItemAsync_FailsOpenWhenMerchantStoreNameLookupThrows() {
+        var shirtWithImage = Shirt with { ImageUrl = "https://cdn.kinetix.test/shirt.webp" };
+        var catalog = new Mock<IProductDirectory>();
+        catalog.Setup(c => c.GetProductAsync(shirtWithImage.ProductId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(shirtWithImage);
+        var merchants = new Mock<IMerchantStanding>();
+        merchants.Setup(m => m.GetStoreNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Exception("identity unavailable"));
+        var store = new InMemoryCartStore();
+        var service = new CartService(store, catalog.Object, merchants.Object);
+
+        var cart = await service.AddItemAsync(Customer, new AddCartItemRequest(shirtWithImage.ProductId, 1));
+
+        var item = Assert.Single(cart.Items);
+        Assert.Equal("https://cdn.kinetix.test/shirt.webp", item.ImageUrl);
+        Assert.Null(item.MerchantStoreName);
+    }
 }

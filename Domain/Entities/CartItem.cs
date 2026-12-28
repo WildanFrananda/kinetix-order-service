@@ -10,5 +10,7 @@ public class CartItem {
     public int Quantity { get; set; }
     public string? CategoryId { get; set; }
     public string? MerchantPrincipalId { get; set; }
+    public string? ImageUrl { get; set; }
+    public string? MerchantStoreName { get; set; }
     public decimal LineTotal => UnitPrice * Quantity;
 }

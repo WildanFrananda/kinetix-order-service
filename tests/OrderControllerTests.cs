@@ -355,4 +355,73 @@ public class OrderControllerTests {
             Assert.DoesNotContain("serves", message, StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    [Fact]
+    public async Task QuoteCheckoutReturns200WithReadOnlyQuote() {
+        var orders = new Mock<IOrderService>();
+        var expected = new Kinetix.OrderService.DTOs.Responses.CheckoutQuoteResponse(
+            MerchantPrincipalId: "3aa957c8-b802-4d58-b9fc-f7b76ce60fa3",
+            MerchantStoreName: "Kinetix Flagship",
+            Subtotal: 200000m,
+            DiscountAmount: 20000m,
+            AppliedVoucher: "HEMAT20",
+            SelectedServiceTier: "KINETIX_REGULAR",
+            BaseShippingFee: 9000m,
+            ShippingDiscount: 0m,
+            FinalShippingFee: 9000m,
+            FinalTotal: 189000m,
+            DistanceKm: 4.2,
+            ParcelWeightGrams: 500,
+            Tiers: [
+                new Kinetix.OrderService.DTOs.Responses.ShippingTierQuoteResponse(
+                    "KINETIX_REGULAR",
+                    "Kinetix Regular Freight",
+                    "1 - 3 Hari",
+                    4.2,
+                    true,
+                    null,
+                    9000m,
+                    189000m
+                ),
+            ]
+        );
+        orders.Setup(s => s.QuoteCheckoutAsync(Customer, It.IsAny<CheckoutQuoteRequest>()))
+            .ReturnsAsync(expected);
+
+        var controller = new OrderController(orders.Object, TestAudit.Silent()) {
+            ControllerContext = new ControllerContext {
+                HttpContext = new DefaultHttpContext {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", Customer)], "test"))
+                }
+            }
+        };
+
+        var response = await controller.QuoteCheckout(
+            new CheckoutQuoteRequest("Jl. Sudirman No. 45, Jakarta", "HEMAT20", "KINETIX_REGULAR")
+        );
+
+        var ok = Assert.IsType<OkObjectResult>(response);
+        Assert.Equal(expected, ok.Value);
+    }
+
+    [Fact]
+    public async Task QuoteCheckoutMapsValidationFailuresConsistentlyWithCheckout() {
+        var orders = new Mock<IOrderService>();
+        orders.Setup(s => s.QuoteCheckoutAsync(It.IsAny<string>(), It.IsAny<CheckoutQuoteRequest>()))
+            .ThrowsAsync(new RecipientMissingException("shippingAddress"));
+
+        var controller = new OrderController(orders.Object, TestAudit.Silent()) {
+            ControllerContext = new ControllerContext {
+                HttpContext = new DefaultHttpContext {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", Customer)], "test"))
+                }
+            }
+        };
+
+        var response = await controller.QuoteCheckout(new CheckoutQuoteRequest("   "));
+
+        var bad = Assert.IsType<BadRequestObjectResult>(response);
+        Assert.Equal("RECIPIENT_REQUIRED", Text(bad.Value!, "error"));
+        Assert.Equal("shippingAddress", Text(bad.Value!, "field"));
+    }
 }

@@ -21,4 +21,26 @@ public class IdentityMerchantStanding(
             throw new MerchantStandingUnknownException(merchantPrincipalId, e);
         }
     }
+
+    public async Task<string?> GetStoreNameAsync(
+        string merchantPrincipalId,
+        CancellationToken cancellationToken = default
+    ) {
+        if (string.IsNullOrWhiteSpace(merchantPrincipalId)) {
+            return null;
+        }
+
+        try {
+            var response = await _client.GetMerchantInfoAsync(
+                new IdentityProto.GetMerchantInfoRequest { PrincipalId = merchantPrincipalId },
+                cancellationToken: cancellationToken
+            );
+
+            return response.Found && !string.IsNullOrWhiteSpace(response.StoreName)
+                ? response.StoreName.Trim()
+                : null;
+        } catch (Exception) {
+            return null;
+        }
+    }
 }

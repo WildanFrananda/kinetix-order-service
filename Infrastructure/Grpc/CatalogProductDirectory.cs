@@ -60,7 +60,8 @@ public class CatalogProductDirectory(
             Title: product.Title,
             UnitPrice: product.Price.AmountMinor / MinorPerMajor,
             CategoryId: categoryId,
-            WeightGrams: product.HasWeightGrams ? product.WeightGrams : null
+            WeightGrams: product.HasWeightGrams ? product.WeightGrams : null,
+            ImageUrl: string.IsNullOrWhiteSpace(product.ImageUrl) ? null : product.ImageUrl
         );
     }
 }

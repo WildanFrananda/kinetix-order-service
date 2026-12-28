@@ -28,16 +28,29 @@ public class OrderController(IOrderService orderService, AdminAudit audit) : Con
     }
 
     [HttpPost("checkout")]
-    public async Task<IActionResult> Checkout([FromBody] CheckoutRequest request) {
+    public Task<IActionResult> Checkout([FromBody] CheckoutRequest request) {
+        var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
+
+        return ExecuteCheckoutActionAsync(async customerPrincipalId => {
+            var order = await _orderService.CheckoutAsync(customerPrincipalId, request, idempotencyKey);
+            return Created(Url.Action(nameof(GetOrderById), new { orderId = order.Id }), order);
+        });
+    }
+
+    [HttpPost("quote")]
+    public Task<IActionResult> QuoteCheckout([FromBody] CheckoutQuoteRequest request) =>
+        ExecuteCheckoutActionAsync(async customerPrincipalId => {
+            var quote = await _orderService.QuoteCheckoutAsync(customerPrincipalId, request);
+            return Ok(quote);
+        });
+
+    private async Task<IActionResult> ExecuteCheckoutActionAsync(Func<string, Task<IActionResult>> action) {
         if (!TryGetCallerPrincipal(out var customerPrincipalId)) {
             return Unauthorized(new { error = "UNAUTHORIZED", message = "a verified access token is required" });
         }
 
-        var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
-
         try {
-            var order = await _orderService.CheckoutAsync(customerPrincipalId, request, idempotencyKey);
-            return Created(Url.Action(nameof(GetOrderById), new { orderId = order.Id }), order);
+            return await action(customerPrincipalId);
         } catch (RecipientMissingException ex) {
             return BadRequest(new { error = "RECIPIENT_REQUIRED", field = ex.Field, message = ex.Message });
         } catch (FieldTooLongException ex) {

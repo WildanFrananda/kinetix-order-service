@@ -97,6 +97,6 @@ public class OrderReadAccessTests {
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Assert.Equal(["GET my-orders", "GET {orderId:guid}", "POST checkout"], endpoints);
+        Assert.Equal(["GET my-orders", "GET {orderId:guid}", "POST checkout", "POST quote"], endpoints);
     }
 }
