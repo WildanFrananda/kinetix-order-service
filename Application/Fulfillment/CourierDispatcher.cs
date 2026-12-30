@@ -47,11 +47,11 @@ public class CourierDispatcher(
     }
 
     private async Task<bool> DispatchAsync(CourierDispatch dispatch, OrderEntity order) {
-        MapPoint? pickup;
+        PickupLocation? pickup;
         MapPoint? delivery;
 
         try {
-            pickup = await _addresses.PickupPointAsync(dispatch.MerchantPrincipalId);
+            pickup = await _addresses.PickupLocationAsync(dispatch.MerchantPrincipalId);
             delivery = StoredDeliveryPoint(order) ?? await _addresses.DeliveryPointAsync(order.CustomerPrincipalId);
         } catch (AddressUnknownException e) {
             Defer(dispatch, FailureReason.Of(CalledService.Identity, e.InnerException ?? e), e);
@@ -77,14 +77,28 @@ public class CourierDispatcher(
                 OrderId = order.Id.ToString(),
                 OrderNumber = order.OrderNumber,
                 PickupPoint = new CommonProto.GeoPoint {
-                    Latitude = pickup.Latitude,
-                    Longitude = pickup.Longitude,
+                    Latitude = pickup.Point.Latitude,
+                    Longitude = pickup.Point.Longitude,
                 },
                 DeliveryPoint = new CommonProto.GeoPoint {
                     Latitude = delivery.Latitude,
                     Longitude = delivery.Longitude,
                 },
                 ParcelWeightGrams = order.ParcelWeightGrams ?? 0,
+                PickupAddressText = pickup.AddressText,
+                DeliveryAddressText = order.ShippingAddress?.Trim() ?? string.Empty,
+                MerchantStoreName = pickup.StoreName,
+                RecipientName = order.RecipientName?.Trim() ?? string.Empty,
+                ShippingServiceTier = order.ShippingServiceTier?.Trim() ?? string.Empty,
+                ShippingFee = order.FinalShippingFee > 0m
+                    ? new CommonProto.Money {
+                        AmountMinor = (long)Math.Round(
+                            order.FinalShippingFee * MinorUnits.PerMajor,
+                            MidpointRounding.AwayFromZero
+                        ),
+                        Currency = "IDR",
+                    }
+                    : null,
             });
         } catch (Exception e) when (e is not OperationCanceledException) {
             Defer(dispatch, FailureReason.Of(CalledService.Matching, e), e);

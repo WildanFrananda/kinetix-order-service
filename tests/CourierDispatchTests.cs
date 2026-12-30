@@ -29,8 +29,15 @@ public class CourierDispatchTests {
 
     private sealed class ScriptedDirectory : IAddressDirectory {
         public Queue<bool> Answers { get; } = new();
+        public string StoreName { get; set; } = "Kinetix Flagship Store";
+        public string PickupAddressText { get; set; } = "Jl. Thamrin No. 10, Jakarta Pusat, 10350";
 
         public Task<MapPoint?> PickupPointAsync(string merchantPrincipalId) => Answer(merchantPrincipalId, Store);
+
+        public async Task<PickupLocation?> PickupLocationAsync(string merchantPrincipalId) {
+            var point = await Answer(merchantPrincipalId, Store);
+            return point is null ? null : new PickupLocation(point, StoreName, PickupAddressText);
+        }
 
         public int DeliveryPointCalls { get; private set; }
 
@@ -195,7 +202,12 @@ public class CourierDispatchTests {
         }
     }
 
-    private static async Task<World> PaidOrder(MapPoint? dropOff = null, long? parcelWeightGrams = null) {
+    private static async Task<World> PaidOrder(
+        MapPoint? dropOff = null,
+        long? parcelWeightGrams = null,
+        decimal finalShippingFee = 18500m,
+        string shippingServiceTier = "KINETIX_INSTANT"
+    ) {
         var world = new World();
         using var db = world.Db();
         db.Orders.Add(new OrderEntity {
@@ -206,6 +218,8 @@ public class CourierDispatchTests {
             ShippingAddress = "Jl. Cikini Raya No. 99",
             RecipientName = "Sarah",
             RecipientPhone = "0812",
+            ShippingServiceTier = shippingServiceTier,
+            FinalShippingFee = finalShippingFee,
             DeliveryLatitude = dropOff?.Latitude,
             DeliveryLongitude = dropOff?.Longitude,
             ParcelWeightGrams = parcelWeightGrams,
@@ -319,6 +333,14 @@ public class CourierDispatchTests {
         Assert.Equal(office.Latitude, request.DeliveryPoint.Latitude);
         Assert.Equal(office.Longitude, request.DeliveryPoint.Longitude);
         Assert.Equal(3850L, request.ParcelWeightGrams);
+        Assert.Equal("Jl. Thamrin No. 10, Jakarta Pusat, 10350", request.PickupAddressText);
+        Assert.Equal("Jl. Cikini Raya No. 99", request.DeliveryAddressText);
+        Assert.Equal("Kinetix Flagship Store", request.MerchantStoreName);
+        Assert.Equal("Sarah", request.RecipientName);
+        Assert.Equal("KINETIX_INSTANT", request.ShippingServiceTier);
+        Assert.NotNull(request.ShippingFee);
+        Assert.Equal(1_850_000L, request.ShippingFee.AmountMinor);
+        Assert.Equal("IDR", request.ShippingFee.Currency);
         Assert.Equal(0, world.Directory.DeliveryPointCalls);
     }
 

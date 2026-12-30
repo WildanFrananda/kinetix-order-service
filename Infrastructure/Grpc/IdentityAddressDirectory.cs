@@ -11,7 +11,10 @@ public class IdentityAddressDirectory(
     private readonly IdentityProto.IdentityService.IdentityServiceClient _client = client;
     private readonly ILogger<IdentityAddressDirectory> _logger = logger;
 
-    public async Task<MapPoint?> PickupPointAsync(string merchantPrincipalId) {
+    public async Task<MapPoint?> PickupPointAsync(string merchantPrincipalId) =>
+        (await PickupLocationAsync(merchantPrincipalId))?.Point;
+
+    public async Task<PickupLocation?> PickupLocationAsync(string merchantPrincipalId) {
         if (string.IsNullOrWhiteSpace(merchantPrincipalId)) {
             return null;
         }
@@ -40,10 +43,26 @@ public class IdentityAddressDirectory(
                 return null;
             }
 
-            return new MapPoint(response.Location.Latitude, response.Location.Longitude);
+            return new PickupLocation(
+                new MapPoint(response.Location.Latitude, response.Location.Longitude),
+                response.StoreName?.Trim() ?? string.Empty,
+                FormatAddress(response.PickupAddress)
+            );
         } catch (Exception e) {
             throw new AddressUnknownException(merchantPrincipalId, e);
         }
+    }
+
+    private static string FormatAddress(global::Common.V1.Address? address) {
+        if (address is null) {
+            return string.Empty;
+        }
+
+        var parts = new[] { address.StreetAddress, address.City, address.PostalCode }
+            .Select(part => part?.Trim() ?? string.Empty)
+            .Where(part => part.Length > 0);
+
+        return string.Join(", ", parts);
     }
 
     public async Task<MapPoint?> DeliveryPointAsync(string customerPrincipalId) {
