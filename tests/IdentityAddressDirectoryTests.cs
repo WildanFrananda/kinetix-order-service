@@ -68,4 +68,24 @@ public class IdentityAddressDirectoryTests {
         await Assert.ThrowsAsync<AddressUnknownException>(() => Directory(MeshRefusing).PickupPointAsync(Principal));
         await Assert.ThrowsAsync<AddressUnknownException>(() => Directory(MeshRefusing).DeliveryPointAsync(Principal));
     }
+
+    [Fact]
+    public async Task APlacedStoreCarriesItsNameAndFormattedPickupAddress() {
+        var pickup = await Directory(() => new IdentityProto.GetMerchantInfoResponse {
+            Found = true,
+            StoreName = "  Kinetix Flagship Store  ",
+            Location = new global::Common.V1.GeoPoint { Latitude = -6.1754, Longitude = 106.8272 },
+            PickupAddress = new global::Common.V1.Address {
+                StreetAddress = "Jl. Thamrin No. 10",
+                City = "Jakarta Pusat",
+                PostalCode = "10350",
+            },
+        }).PickupLocationAsync(Principal);
+
+        Assert.NotNull(pickup);
+        Assert.Equal(-6.1754, pickup.Point.Latitude);
+        Assert.Equal(106.8272, pickup.Point.Longitude);
+        Assert.Equal("Kinetix Flagship Store", pickup.StoreName);
+        Assert.Equal("Jl. Thamrin No. 10, Jakarta Pusat, 10350", pickup.AddressText);
+    }
 }
