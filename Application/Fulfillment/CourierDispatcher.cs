@@ -74,6 +74,7 @@ public class CourierDispatcher(
         try {
             response = await _courierClient.DispatchCourierAsync(new DispatchCourierRequest {
                 MerchantPrincipalId = dispatch.MerchantPrincipalId,
+                CustomerPrincipalId = order.CustomerPrincipalId.Trim(),
                 OrderId = order.Id.ToString(),
                 OrderNumber = order.OrderNumber,
                 PickupPoint = new CommonProto.GeoPoint {

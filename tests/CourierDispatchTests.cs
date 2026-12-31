@@ -241,6 +241,8 @@ public class CourierDispatchTests {
         Assert.NotNull(row.AwbRecordedAt);
         Assert.Null(row.NextAttemptAt);
         Assert.Equal(Awb, world.Warehouse.LastAwb);
+        Assert.Equal(Merchant, world.Courier.LastRequest?.MerchantPrincipalId);
+        Assert.Equal(Customer, world.Courier.LastRequest?.CustomerPrincipalId);
     }
 
     [Fact]
